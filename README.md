@@ -131,3 +131,27 @@ the pads:
 - **Mode side-button** on the Block to cycle layouts.
 
 Z-per-quadrant is the natural next step and keeps the one-finger-per-pad feel.
+
+## Uploading without ROLI Dashboard
+
+[`cli/`](cli/) contains **lf-upload**, a macOS command-line tool that compiles
+and uploads a `.littlefoot` file straight to a connected Block using the
+open-source BLOCKS SDK — no Dashboard, and no copying into
+`~/Documents/ROLI/Littlefoot/`. With `--save` it persists the patch to the
+Block's flash:
+
+```sh
+cd cli && make
+./lf-upload ../impsy-8dim-quad-pads.littlefoot --save
+```
+
+It replicates Dashboard's `<metadata>` variable handling so these patches
+compile headlessly. See [cli/README.md](cli/README.md) for build details and
+current caveats (not yet hardware-tested).
+
+## See also
+
+- [WeAreROLI/Littlefoot-Examples](https://github.com/WeAreROLI/Littlefoot-Examples)
+  — ROLI's official Littlefoot example scripts.
+- [The Littlefoot Language](https://weareroli.github.io/BLOCKS-SDK/the_littlefoot_language.html)
+  and [Littlefoot Functions reference](https://weareroli.github.io/BLOCKS-SDK/group__LittleFootFunctions.html).

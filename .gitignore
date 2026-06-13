@@ -1,0 +1,4 @@
+# lf-upload build artifacts and the cloned BLOCKS SDK (large; fetched by `make`)
+cli/extern/
+cli/build/
+cli/lf-upload
