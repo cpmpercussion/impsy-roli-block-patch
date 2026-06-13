@@ -1,0 +1,169 @@
+/*
+<metadata description="Four XY pads = 8-dimension MIDI controller for IMPSY, with call-and-response feedback."
+          details="Splits the Lightpad surface into 4 quadrants. Each quadrant is an XY pad sending two CCs (8 total, CC 13-20 by default) to match IMPSY's 8-dim input. Listens for IMPSY's response on CC 113-120 and draws it as a feedback pressure point per quadrant. Derived from XYZ-pad-with-feedback.littlefoot."
+          target="Lightpad"
+          tags="MIDI;Controller;IMPSY;">
+    <variables>
+        <variable name="inputBaseCC"    displayName="Input base CC"    type="int" min="0" max="120" value="13"  displayMode="stepper" tooltip="First CC sent. The 8 axes use inputBaseCC .. inputBaseCC+7 (default 13-20, matching IMPSY's nanoKONTROL input)." />
+        <variable name="channel"        displayName="Send MIDI channel" type="int" min="1"  max="16"  value="1"   displayMode="stepper" tooltip="MIDI channel the 8 input CCs are sent on." />
+        <variable name="enableFeedback" displayName="Show feedback"    type="bool" value="true" tooltip="Draw IMPSY's response as a second-colour pressure point per quadrant. Reads IMPSY-AUv3's DEFAULT output mapping (note-on ch1-4 + CC1-4 ch11)." />
+        <variable name="touchColour"    displayName="Touch colour"     type="colour" value="0xFFFF3030" tooltip="Colour of your touches." />
+        <variable name="feedbackColour" displayName="Feedback colour"  type="colour" value="0xFF30C0FF" tooltip="Colour of IMPSY's response." />
+        <variable name="bgColour"       displayName="Background"       type="colour" value="0xFF201528" tooltip="Pad fill colour." />
+        <variable name="gridColour"     displayName="Quadrant grid"    type="colour" value="0xFF503060" tooltip="Colour of the dividing lines." />
+    </variables>
+</metadata>
+*/
+
+// Latest feedback values per axis (0..127), -1 = not yet received.
+int fb[8];
+
+void initialise()
+{
+    // Disable the default MPE / config behaviours so we own the surface.
+    for (int i = 0; i < 32; ++i)
+        setLocalConfigActiveState (i, false, false);
+
+    for (int i = 0; i < 8; ++i)
+        fb[i] = -1;
+}
+
+// Map a touch coordinate v (roughly 0.07 .. 1.93 across the full pad) within
+// the sub-range [inMin/100 .. inMax/100] to a 0..127 MIDI value.
+int mapAxis (float v, float inMin, float inMax)
+{
+    return int (map (v, inMin / 100.0, inMax / 100.0, 0.0, 127.0));
+}
+
+int clamp127 (int v)
+{
+    if (v < 0)   return 0;
+    if (v > 127) return 127;
+    return v;
+}
+
+// Quadrant index 0=TL, 1=TR, 2=BL, 3=BR from a touch position.
+int quadrantFor (float x, float y)
+{
+    int col = (x < 1.0) ? 0 : 1;
+    int row = (y < 1.0) ? 0 : 1;
+    return row * 2 + col;
+}
+
+void handleTouch (int index, float x, float y, float z, float scale)
+{
+    addPressurePoint (touchColour, x, y, z * scale);
+
+    int q   = quadrantFor (x, y);
+    int col = q & 1;        // 0 = left half, 1 = right half
+    int row = q >> 1;       // 0 = top half,  1 = bottom half
+
+    // Per-half coordinate sub-ranges (in the /100 convention).
+    float xMin = (col == 0) ? 7.0  : 100.0;
+    float xMax = (col == 0) ? 100.0 : 193.0;
+    float yMin = (row == 0) ? 7.0  : 100.0;
+    float yMax = (row == 0) ? 100.0 : 193.0;
+
+    int xVal = clamp127 (mapAxis (x, xMin, xMax));
+    // Invert Y so that "up" (toward the top of the pad) = larger value.
+    int yVal = clamp127 (127 - mapAxis (y, yMin, yMax));
+
+    int xAxis = q * 2;       // 0,2,4,6
+    int yAxis = q * 2 + 1;   // 1,3,5,7
+
+    sendCC ((channel - 1), inputBaseCC + xAxis, xVal);
+    sendCC ((channel - 1), inputBaseCC + yAxis, yVal);
+}
+
+void touchStart (int index, float x, float y, float z, float vz)
+{
+    handleTouch (index, x, y, z, 75.0);
+}
+
+void touchMove (int index, float x, float y, float z, float vz)
+{
+    handleTouch (index, x, y, z, 20.0);
+}
+
+// INTERIM feedback decoder: matches IMPSY-AUv3's DEFAULT 8-dim output mapping
+// (aicU6MIDIProDefault in MIDIMapping.swift), because the AUv3 can't yet send a
+// per-device mapping back to the Block. That default emits:
+//   dims 1,3,5,7 (quadrant X axes) -> note_on on channels 1-4, value in the
+//                                     NOTE NUMBER (velocity is fixed at 64)
+//   dims 2,4,6,8 (quadrant Y axes) -> control_change CC 1-4 on channel 11
+// Quadrant q (0=TL,1=TR,2=BL,3=BR): X = note-on ch (q+1); Y = CC (q+1) ch 11.
+void handleMIDI (int byte0, int byte1, int byte2)
+{
+    if (! enableFeedback)
+        return;
+
+    int status = byte0 & 0xF0;
+    int chan   = byte0 & 0x0F;   // 0-based channel
+
+    if (status == 0x90 && byte2 > 0)
+    {
+        // note_on on channels 1-4 -> quadrant X axis; value is the note number.
+        if (chan >= 0 && chan <= 3)
+            fb[chan * 2] = byte1;          // quadrant X axis (note number)
+    }
+    else if (status == 0xB0 && chan == 10)   // CC on channel 11
+    {
+        int cc = byte1;
+        if (cc >= 1 && cc <= 4)
+            fb[(cc - 1) * 2 + 1] = byte2;  // quadrant Y axis (CC value)
+    }
+}
+
+int clampLed (int v)
+{
+    if (v < 0)  return 0;
+    if (v > 14) return 14;
+    return v;
+}
+
+// Draw IMPSY's response as a crisp marker per quadrant. Drawn BEFORE the touch
+// pressure map so a coincident touch (e.g. the input_thru echo of your own
+// finger) paints red on top — you only see blue where the model diverges.
+void drawFeedbackMarkers()
+{
+    if (! enableFeedback)
+        return;
+
+    for (int q = 0; q < 4; ++q)
+    {
+        int xAxis = q * 2;
+        int yAxis = q * 2 + 1;
+        if (fb[xAxis] < 0 || fb[yAxis] < 0)
+            continue;
+
+        int col = q & 1;
+        int row = q >> 1;
+
+        float xMin = (col == 0) ? 0.07 : 1.00;
+        float xMax = (col == 0) ? 1.00 : 1.93;
+        float yMin = (row == 0) ? 0.07 : 1.00;
+        float yMax = (row == 0) ? 1.00 : 1.93;
+
+        float fx = map (float (fb[xAxis]), 0.0, 127.0, xMin, xMax);
+        // Undo the Y inversion used when sending.
+        float fy = map (float (fb[yAxis]), 0.0, 127.0, yMax, yMin);
+
+        // Touch coords (0..2) -> LED grid (0..14); centre a 2x2 marker.
+        int lx = clampLed (int (map (fx, 0.0, 2.0, 0.0, 14.0)));
+        int ly = clampLed (int (map (fy, 0.0, 2.0, 0.0, 14.0)));
+        fillRect (feedbackColour, clampLed (lx), clampLed (ly), 2, 2);
+    }
+}
+
+void repaint()
+{
+    fillRect (bgColour, 0, 0, 15, 15);
+
+    // Quadrant dividers: a 1px cross through the middle of the 15x15 grid.
+    fillRect (gridColour, 7, 0, 1, 15);
+    fillRect (gridColour, 0, 7, 15, 1);
+
+    drawFeedbackMarkers();   // blue model response, underneath...
+    drawPressureMap();       // ...red touches on top
+    fadePressureMap();
+}
